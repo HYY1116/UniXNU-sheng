@@ -158,6 +158,11 @@ jobs:
               subprocess.run(['git', '-C', str(dst), 'fetch', '--depth', '1', '--filter=blob:none', 'origin', src['commit']], check=True)
               subprocess.run(['git', '-C', str(dst), 'checkout', '--detach', src['commit']], check=True)
           PYTHON
+      - name: Apply local ShengHidInput touchSend fix
+        run: |
+          if [ -f device/patches/sheng-hid-input-touch-send.patch ]; then
+            git -C device/drivers/ShengHidInput apply ../../patches/sheng-hid-input-touch-send.patch
+          fi
       - name: Prepare installation
         working-directory: UniXNU
         run: |
