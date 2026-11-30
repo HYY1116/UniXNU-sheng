@@ -163,6 +163,9 @@ jobs:
           if [ -f device/patches/sheng-hid-input-touch-send.patch ]; then
             git -C device/drivers/ShengHidInput apply ../../patches/sheng-hid-input-touch-send.patch
           fi
+          if [ -f device/patches/sheng-novatek-touch-noise-guard.patch ]; then
+            git -C device/drivers/ShengNovatekTouch apply ../../patches/sheng-novatek-touch-noise-guard.patch
+          fi
       - name: Prepare installation
         working-directory: UniXNU
         run: |
