@@ -24,6 +24,11 @@ kind = "source"
 reference = "board.toml"
 result = "Implementation and configuration described in this section"
 
+[[area.evidence]]
+kind = "source"
+reference = "scripts/check-12g-ram-patches.py"
+result = "The macOS 27.3 payload requests a 6 GiB base and an optional 10 GiB window. The host suite covers the EFI maps, low-bank adoption, the 24-page XNU bootstrap pool, Wi-Fi ATOS rejection and China ABL boot packaging. The macOS lab separates push and manual builds and restores the same four kernel cache paths used for saves. Device boot and high-memory DMA checks remain pending."
+
 
 [[area.evidence]]
 kind = "source"
@@ -209,6 +214,11 @@ findings = ["On sheng, macOS 27.3 build 26C5035r reported hw.memsize 6914097152 
 completion = ["All handoff regions are accounted for and each enabled DMA engine accesses its allocated range with the documented cache policy."]
 limits = ["The DTS declares the current handoff window and splash region; memory sizing requires the selected firmware map."]
 next_action = ["Record the firmware memory map and each DMA consumer when changing reserved memory."]
+
+[[area.evidence]]
+kind = "source"
+reference = "scripts/apply-12g-ram-patches.py"
+result = "The dynamic EFI memory map excludes 0x8b9000000 through 0x8bfffffff, matching the static fallback. The host suite checks both outputs with complete split-bank 8 GiB and 12 GiB inputs that omit this reservation."
 
 [[area.evidence]]
 kind = "source"
@@ -1020,6 +1030,10 @@ kind = "source"
 reference = "patches/xnu/series"
 result = "Implementation and configuration described in this section"
 
+[[area.evidence]]
+kind = "source"
+reference = "scripts/package.sh"
+result = "Packaging refuses a profile with owned_memory_max_size if the ADT generator or DarwinBoot lacks the RAM patches. The lab extracts the ADT from the final FAT payload and uploads the standard artifacts before attempting a separately uploaded China ABL image."
 [[area.evidence]]
 kind = "source"
 reference = "board.toml"
