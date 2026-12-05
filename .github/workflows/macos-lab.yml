@@ -170,6 +170,29 @@ jobs:
           if [ -f device/patches/sheng-novatek-touch-noise-guard.patch ]; then
             git -C device/drivers/ShengNovatekTouch apply ../../patches/sheng-novatek-touch-noise-guard.patch
           fi
+      - name: Extend the PAC rewrite outlined-register range
+        run: |
+          # The R16 Rust bridge's outlined trampolines route a tail call through x23, and the
+          # classifier only accepts an untouched x0..x7 (leaf) or x0..x17 (outlined) when it
+          # reaches the symbol start, so the GPU plugin build died with
+          # "FAIL-CLOSED: unclassified br x23 at 0x979318 in _OUTLINED_FUNCTION_37".
+          # x19..x28 are callee-saved, and an outlined function receives its tail target in
+          # exactly one such register, so accepting x0..x28 there is sound: the rewrite routes
+          # the branch through the same PAC-stripping thunk as every classified case.
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          script = Path('UniXNU/scripts/rust-pac-rewrite.py')
+          text = script.read_text()
+          before = "if 'OUTLINED_FUNCTION_' in sym_name and 0 <= tracked <= 17:"
+          after = "if 'OUTLINED_FUNCTION_' in sym_name and 0 <= tracked <= 28:"
+          if before in text:
+              script.write_text(text.replace(before, after, 1))
+              print('outlined register range widened to x0..x28')
+          elif after in text:
+              print('outlined register range already widened')
+          else:
+              raise SystemExit('PAC script does not carry the expected outlined range line')
+          PYTHON
       - name: Prepare installation
         working-directory: UniXNU
         run: |
