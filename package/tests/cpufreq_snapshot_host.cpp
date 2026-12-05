@@ -79,8 +79,9 @@ volatile uint32_t native_thermal_info[9];
 volatile uint32_t native_thermal_over[3];
 volatile int32_t native_thermal_now[8];
 volatile uint32_t native_thermal_lmh[3][8];
-bool sm8550_apps_smmu_lock(void) { return true; }
-void sm8550_apps_smmu_unlock(void) {}
+static bool hostSharedHeld;
+bool sm8550_apps_smmu_lock(void) { if (hostSharedHeld) return false; hostSharedHeld = true; return true; }
+void sm8550_apps_smmu_unlock(void) { hostSharedHeld = false; }
 }
 
 static uint64_t gThermalSampleNsOverride = 0;
@@ -735,6 +736,95 @@ static int boostThermalGateTest() {
     return 0;
 }
 
+static int memBcmCompletionTest() {
+    initWindows();
+    // Allocate a fake RSC v3 register window (0x10000 bytes).
+    std::vector<uint32_t> rsc(kRscSize / 4, 0);
+    rsc[0] = 3u << 16; // RSC major version 3
+    gMemBcm = {};
+    gMemBcm.rscVa = reinterpret_cast<uintptr_t>(rsc.data());
+    gMemBcm.layout = qcom_rsc_layout(rsc[0]);
+    gMemBcm.sh0 = {0x10000u, 4200000u, 8, 0, true};
+    gMemBcm.mc0 = {0x20000u, 4200000u, 8, 1, true};
+    gMemBcm.ready = true;
+
+    const uint32_t tcsBase = kRscTcsOffset + gMemBcm.layout.tcs_stride * kRscSharedTcs;
+    const uint32_t statusIdx = (tcsBase + gMemBcm.layout.status) / 4;
+    const uint32_t cmdEnableIdx = (tcsBase + gMemBcm.layout.cmd_enable) / 4;
+    const uint32_t ctrlIdx = (tcsBase + gMemBcm.layout.control) / 4;
+    const uint32_t cmd0StatusIdx = (tcsBase + gMemBcm.layout.cmd_data + 4u) / 4;
+    const uint32_t cmd1StatusIdx = (tcsBase + gMemBcm.layout.cmd_stride + gMemBcm.layout.cmd_data + 4u) / 4;
+    const uint32_t irqStatusIdx = (kRscTcsOffset + gMemBcm.layout.irq_status) / 4;
+
+    // 1. Hardware busy (irq_status=0, status=0): must time out after 10 sleeps, leave inFlight=true and TCS untouched.
+    gBusySchedule.assign(20, {0, 0, 0, 0, 0, 0, 0, 0});
+    gSleepCalls = 0;
+    CHECK(!applyMemBcmTier(2));
+    CHECK(gSleepCalls == 10);
+    CHECK(gMemBcm.inFlight && gMemBcm.inFlightCmds == 2);
+    CHECK(hostSharedHeld && !sm8550_apps_smmu_lock());
+    CHECK(gMemBcm.tier == 0 && gMemBcm.sends == 0);
+    CHECK(rsc[cmdEnableIdx] == 3u);
+
+    // 2. Controller idle bit set, but only 1 of 2 commands has CMD_STATUS_COMPL -> still incomplete.
+    rsc[statusIdx] = 1u;
+    rsc[cmd0StatusIdx] = 1u << 16;
+    rsc[cmd1StatusIdx] = 0u;
+    reclaimMemBcmInFlight();
+    CHECK(gMemBcm.inFlight && rsc[cmdEnableIdx] == 3u);
+    CHECK(!applyMemBcmTier(2));
+    CHECK(gMemBcm.inFlight && gMemBcm.sends == 0);
+
+    // 3. Both commands report CMD_STATUS_COMPL with irq_status still 0 (IRQ_ENABLE bit 2 off on SM8550) -> reclaim succeeds.
+    rsc[cmd1StatusIdx] = 1u << 16;
+    reclaimMemBcmInFlight();
+    CHECK(!gMemBcm.inFlight && gMemBcm.inFlightCmds == 0);
+    CHECK(!hostSharedHeld && gMemBcm.tier == 2 && gMemBcm.sends == 1);
+    CHECK(rsc[cmdEnableIdx] == 0u && rsc[ctrlIdx] == 0u);
+
+    // 4. Subsequent tier 2 vote completes via status + CMD_STATUS_COMPL (irq_status=0) with 0 sleeps.
+    gSleepCalls = 0;
+    CHECK(applyMemBcmTier(2));
+    CHECK(gSleepCalls == 0);
+    CHECK(!gMemBcm.inFlight && gMemBcm.tier == 2 && gMemBcm.sends == 2);
+    CHECK(gMemBcm.mc0Vote == 16381u && gMemBcm.sh0Vote == 16381u);
+    CHECK(rsc[cmdEnableIdx] == 0u && rsc[ctrlIdx] == 0u);
+
+    // 5. Completion via irq_status bit 2 still succeeds even when status/cmd_status are 0.
+    rsc[statusIdx] = 0u;
+    rsc[cmd0StatusIdx] = 0u;
+    rsc[cmd1StatusIdx] = 0u;
+    rsc[irqStatusIdx] = 1u << kRscSharedTcs;
+    CHECK(applyMemBcmTier(1));
+    CHECK(!gMemBcm.inFlight && gMemBcm.tier == 1 && gMemBcm.sends == 3);
+    CHECK(gMemBcm.mc0Vote == 8191u && gMemBcm.sh0Vote == 8191u);
+    // 5b. With SM8550 ACV BCM present, tier 2 votes ACV perfmode=8 (BIT(3)) and tier 0 clears it.
+    gMemBcm.acv = {0x30000u, 1u, 1, 2, true};
+    CHECK(applyMemBcmTier(2));
+    CHECK(!gMemBcm.inFlight && gMemBcm.tier == 2 && gMemBcm.acvVote == 8u);
+    CHECK(applyMemBcmTier(0));
+    CHECK(!gMemBcm.inFlight && gMemBcm.tier == 0 && gMemBcm.acvVote == 0u);
+    gMemBcm.acv = {};
+    // 5c. Monotonic thermalCapPercent boundary checks (89999/90000/90001/92500/95000).
+    CHECK(thermalCapPercent(89999, false) == 100u);
+    CHECK(thermalCapPercent(89999, true) == 75u);
+    CHECK(thermalCapPercent(90000, false) == 75u);
+    CHECK(thermalCapPercent(90001, false) == 75u);
+    CHECK(thermalCapPercent(92500, false) == 63u);
+    CHECK(thermalCapPercent(95000, false) == 50u);
+    CHECK(thermalCapPercent(99000, false) == 50u);
+    CHECK(thermalCapPercent(90000, false) >= thermalCapPercent(90001, false));
+    CHECK(thermalCapPercent(90001, false) >= thermalCapPercent(92500, false));
+    CHECK(thermalCapPercent(92500, false) >= thermalCapPercent(95000, false));
+
+    CHECK(applyMemBcmTier(0));
+    CHECK(gMemBcm.tier == 0 && gMemBcm.mc0Vote == 0 && gMemBcm.sh0Vote == 0);
+    CHECK(!hostSharedHeld);
+    gMemBcm = {};
+    cleanup();
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
     const std::string scenario(argv[1]);
@@ -749,6 +839,7 @@ int main(int argc, char **argv) {
     else if (scenario == "lut-full-preserved") result = fullLutPreservedTest();
     else if (scenario == "boost-default-off") result = boostDefaultOffTest();
     else if (scenario == "boost-thermal-gate") result = boostThermalGateTest();
+    else if (scenario == "mem-bcm-completion") result = memBcmCompletionTest();
     else { std::fprintf(stderr, "unknown scenario: %s\n", argv[1]); return 2; }
     std::printf("PASS cpufreq snapshot %s: %u checks\n", scenario.c_str(), checks.load(std::memory_order_relaxed));
     return result;
