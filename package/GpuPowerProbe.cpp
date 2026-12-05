@@ -1841,6 +1841,11 @@ constexpr unsigned kGpuTop = 8;
 constexpr unsigned kGpuSpanMax = 8;   // `gpu-dcvs-span` at most
 constexpr unsigned kGpuKeep = 16;     // windows whose busiest span decides a step down
 extern "C" volatile uint64_t native_legacy_last_display_wait __attribute__((weak_import));
+// The qualified GopFramebuffer of core 5417e63d does not define this counter yet (it arrived
+// with the R16 series' GopFramebuffer#14). A weak definition satisfies the kernel link against
+// that baseline, and the provider's strong definition overrides it wherever it exists, so the
+// address check below keeps selecting the real counter when there is one.
+extern "C" __attribute__((used, weak)) volatile uint64_t native_legacy_last_display_wait = 0;
 extern "C" {
 // [0] 1 running, [1] level now, [2] changes, [3] failed votes, [4] busy % over the last 10 s, [5..12] % of those 10 s at levels 1..8,
 // [13] touch boosts, [14] wake boosts
