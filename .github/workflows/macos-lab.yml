@@ -63,8 +63,13 @@ jobs:
       - name: Check out firmware sources
         uses: actions/checkout@v4
         with:
-          repository: UniXNU/uefi-sheng
-          ref: 4e782bdcb040f3e5b1754b7f11f28a75e1a98871
+          repository: lvmixj/uefi-sheng
+          # fix/12gb-memory-map (PR #10): the only firmware whose ABL-derived map survived a
+          # 12 GiB unit. The sheng branch's static 8 GiB table aborts at 0x8B9D00000 in
+          # ArmCpuDxe on that layout (UniXNU/UniXNU-sheng#143), and every firmware carrying
+          # apply-12g-ram-patches.py on top of PR #10 stopped at the vendor logo, so this
+          # branch alone is the verified combination for the R16 payload.
+          ref: addfb9e4ca0ae96720cf3ebbe5a0247a77849e48
           path: uefi-sheng
           submodules: false
       - uses: actions/setup-python@v5
