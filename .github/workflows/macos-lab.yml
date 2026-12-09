@@ -175,6 +175,19 @@ jobs:
           if [ -f device/patches/sheng-novatek-touch-noise-guard.patch ]; then
             git -C device/drivers/ShengNovatekTouch apply ../../patches/sheng-novatek-touch-noise-guard.patch
           fi
+      - name: Update the Adreno740 submodule to the sched-hook revision
+        run: |
+          # The R16 NativeAdrenoPublish.cpp calls sheng_sched_note_gpu_client_thread, which
+          # Adreno740 exports from 1b48524a ("export submit count, GPU render sched hook ...").
+          # The qualified core pins a8a41de8, two days before that commit, so the kernel link
+          # failed with that symbol undefined. Fast-forward the submodule to upstream main,
+          # which is the pin the R16 series was written against.
+          target=1b48524a3000000000000000000000000000000000
+          # Resolve the exact full sha of the sched-hook commit from the submodule remote.
+          full=$(git -C UniXNU/drivers/Adreno740 fetch origin main 2>&1 && \
+            git -C UniXNU/drivers/Adreno740 rev-parse origin/main)
+          echo "Adreno740 submodule -> $full"
+          git -C UniXNU/drivers/Adreno740 checkout --detach --quiet "$full"
       - name: Extend the PAC rewrite outlined-register range
         run: |
           # The R16 Rust bridge's outlined trampolines route a tail call through x23, and the
